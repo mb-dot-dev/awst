@@ -12,6 +12,7 @@ from awst.screens.formatting import (
     mask,
     mask_value,
     relative_age,
+    seconds_ago,
     status_style,
 )
 
@@ -139,3 +140,17 @@ def test_human_duration(seconds: int, expected: str) -> None:
 )
 def test_count_with_delta(current: int, previous: int | None, expected: str) -> None:
     assert count_with_delta(current, previous) == expected
+
+
+@pytest.mark.parametrize(
+    ("age", "expected"),
+    [
+        (timedelta(seconds=0), "0s ago"),
+        (timedelta(seconds=7), "7s ago"),
+        (timedelta(seconds=59), "59s ago"),
+        (timedelta(seconds=90), "1m ago"),
+        (timedelta(hours=2), "2h ago"),
+    ],
+)
+def test_seconds_ago(age: timedelta, expected: str) -> None:
+    assert seconds_ago(NOW - age, NOW) == expected

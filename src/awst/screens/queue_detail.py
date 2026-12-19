@@ -12,9 +12,11 @@ from textual.worker import Worker, WorkerState
 
 from awst.aws.models import AwsError, QueueNotFoundError
 from awst.screens.confirm import ConfirmScreen
-from awst.screens.formatting import count_with_delta, human_duration, human_size, relative_age
+from awst.screens.formatting import count_with_delta, human_duration, human_size, seconds_ago
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from textual.app import ComposeResult
     from textual.binding import BindingType
     from textual.timer import Timer
@@ -55,8 +57,16 @@ class QueueDetailScreen(Screen[None]):
     #error { display: none; padding: 1 2; color: $text-error; }
     """
 
-    def __init__(self: Self, gateway: QueueInspector, name: str, url: str, refresh_interval: float = 5.0) -> None:
+    def __init__(
+        self: Self,
+        gateway: QueueInspector,
+        name: str,
+        url: str,
+        refresh_interval: float = 5.0,
+        clock: Callable[[], datetime] = lambda: datetime.now(tz=UTC),
+    ) -> None:
         super().__init__()
+        self._clock = clock
         self._gateway = gateway
         self._queue_name = name
         self._url = url
@@ -68,6 +78,7 @@ class QueueDetailScreen(Screen[None]):
         self._fetching = False
         self._manual = True
         self._timer: Timer | None = None
+        self._fetch_worker: Worker[QueueDetail] | None = None
 
     def compose(self: Self) -> ComposeResult:
         with VerticalScroll(id="body"):
@@ -102,13 +113,14 @@ class QueueDetailScreen(Screen[None]):
         Skipping (rather than letting the exclusive worker cancel the running fetch) matters when a call takes
         longer than the interval: cancelling every tick would mean the counts never update.
         """
+        self._render_status()  # keep the age honest while a slow fetch is still running
         if not self._fetching:
             self._start_fetch(manual=False)
 
     def _start_fetch(self: Self, *, manual: bool) -> None:
         self._manual = manual
         self._fetching = True
-        self._fetch_detail()
+        self._fetch_worker = self._fetch_detail()
 
     @work(thread=True, exclusive=True, exit_on_error=False)
     def _fetch_detail(self: Self) -> QueueDetail:
@@ -122,7 +134,9 @@ class QueueDetailScreen(Screen[None]):
         if event.worker.name == "_purge":
             self._on_purge_state(event.worker)
             return
-        if event.worker.name != "_fetch_detail":
+        # Starting a fetch cancels the previous one, whose CANCELLED event (and, since its thread runs on, any later
+        # result) must not be mistaken for the current fetch's: only the latest worker's events count.
+        if event.worker.name != "_fetch_detail" or event.worker is not self._fetch_worker:
             return
         if event.state in {WorkerState.SUCCESS, WorkerState.ERROR, WorkerState.CANCELLED}:
             self._fetching = False
@@ -157,7 +171,8 @@ class QueueDetailScreen(Screen[None]):
         self.query_one("#body", VerticalScroll).loading = False
         self._previous = self._detail
         self._detail = detail
-        self._updated_at = datetime.now(tz=UTC)
+        self._updated_at = self._clock()
+        self.query_one("#status", Static).remove_class("failed")
         self._render_detail()
 
     def _show_error(self: Self, error: AwsError) -> None:
@@ -186,11 +201,9 @@ class QueueDetailScreen(Screen[None]):
 
     def _render_status(self: Self) -> None:
         status = self.query_one("#status", Static)
-        status.remove_class("failed")
-        if self._updated_at is None:
-            status.update("")
-            return
-        status.update(f"Updated {relative_age(self._updated_at, datetime.now(tz=UTC))}")
+        if self._updated_at is None or status.has_class("failed"):
+            return  # a failure line stays until the next success replaces it
+        status.update(f"Updated {seconds_ago(self._updated_at, self._clock())}")
 
     def action_back(self: Self) -> None:
         self.app.pop_screen()

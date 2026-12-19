@@ -1,6 +1,7 @@
 """Tests for the SQS queue detail screen."""
 
 import contextlib
+from datetime import UTC, datetime, timedelta
 import threading
 from typing import TYPE_CHECKING, Self
 
@@ -23,13 +24,32 @@ URL = "https://sqs.eu-west-1.amazonaws.com/123456789012/orders"
 class DetailScreenApp(App[None]):
     """Minimal harness that opens the queue detail screen over a placeholder base screen."""
 
-    def __init__(self: Self, gateway: FakeSqsGateway, refresh_interval: float = 3600) -> None:
+    def __init__(
+        self: Self, gateway: FakeSqsGateway, refresh_interval: float = 3600, clock: FakeClock | None = None
+    ) -> None:
         super().__init__()
         self.gateway = gateway
         self.refresh_interval = refresh_interval
+        self.clock = clock or FakeClock()
 
     def on_mount(self: Self) -> None:
-        self.push_screen(QueueDetailScreen(self.gateway, "orders", URL, refresh_interval=self.refresh_interval))
+        screen = QueueDetailScreen(
+            self.gateway, "orders", URL, refresh_interval=self.refresh_interval, clock=self.clock.now
+        )
+        self.push_screen(screen)
+
+
+class FakeClock:
+    """A clock tests move forward by hand."""
+
+    def __init__(self: Self) -> None:
+        self.current = datetime(2026, 12, 19, 12, 0, tzinfo=UTC)
+
+    def now(self: Self) -> datetime:
+        return self.current
+
+    def advance(self: Self, seconds: float) -> None:
+        self.current += timedelta(seconds=seconds)
 
 
 async def _settle(app: App[None]) -> None:
@@ -498,3 +518,79 @@ async def test_returning_from_confirm_fetches_once() -> None:
 
         assert len(gateway.get_calls) == 2
         assert "40 (\u221260)" in _text(app, "counts")
+
+
+@pytest.mark.asyncio
+async def test_r_during_slow_poll_then_tick_does_not_start_another_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    toasts = _record(monkeypatch, "notify")
+    gateway = FakeSqsGateway()
+    app = DetailScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        screen = app.screen
+        assert isinstance(screen, QueueDetailScreen)
+        gateway.gate = threading.Event()
+        screen.poll()
+        await pilot.pause(0.05)
+        await pilot.press("r")  # cancels the slow background fetch and starts a manual one
+        await pilot.pause(0.05)
+        screen.poll()  # the manual fetch is still running: this tick must not start (and cancel) anything
+        await pilot.pause(0.05)
+        calls = len(gateway.get_calls)
+        gateway.get_error = AwsError("boom")
+        gateway.gate.set()
+        with contextlib.suppress(WorkerFailed):
+            await _settle(app)
+        await pilot.pause()
+
+        assert calls == 3
+        assert toasts == ["boom"]  # the manual refresh's failure still notifies
+
+
+@pytest.mark.asyncio
+async def test_status_shows_seconds_since_last_successful_update() -> None:
+    clock = FakeClock()
+    gateway = FakeSqsGateway()
+    app = DetailScreenApp(gateway, clock=clock)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        assert _text(app, "status") == "Updated 0s ago"
+
+        screen = app.screen
+        assert isinstance(screen, QueueDetailScreen)
+        gateway.gate = threading.Event()
+        screen.poll()  # starts a fetch that hangs
+        await pilot.pause(0.05)
+        clock.advance(7)
+        screen.poll()  # the fetch is still running: no new fetch, but the age moves on
+        await pilot.pause()
+
+        assert _text(app, "status") == "Updated 7s ago"
+        gateway.gate.set()
+        await _loaded(app, pilot)
+        assert _text(app, "status") == "Updated 0s ago"
+
+
+@pytest.mark.asyncio
+async def test_tick_keeps_failure_line() -> None:
+    clock = FakeClock()
+    gateway = FakeSqsGateway()
+    app = DetailScreenApp(gateway, clock=clock)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        gateway.get_error = AwsError("throttled")
+        await _poll(app, pilot)
+        screen = app.screen
+        assert isinstance(screen, QueueDetailScreen)
+        gateway.gate = threading.Event()
+        clock.advance(5)
+        screen.poll()  # the retry hangs: until it resolves, the tick must not replace the failure line
+        await pilot.pause(0.05)
+
+        assert "refresh failed: throttled, retrying" in _text(app, "status")
+        gateway.gate.set()
+        with contextlib.suppress(WorkerFailed):
+            await _settle(app)

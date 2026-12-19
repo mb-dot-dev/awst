@@ -24,6 +24,14 @@ def relative_age(moment: datetime, now: datetime) -> str:
     return f"{seconds // _DAY}d ago"
 
 
+def seconds_ago(moment: datetime, now: datetime) -> str:
+    """Like relative_age, but to the second under a minute, e.g. "7s ago"."""
+    seconds = int((now - moment).total_seconds())
+    if seconds < _MINUTE:
+        return f"{max(seconds, 0)}s ago"
+    return relative_age(moment, now)
+
+
 def mask(value: str, *, revealed: bool) -> str:
     """Hide a value behind a fixed-width mask unless it has been revealed.
 

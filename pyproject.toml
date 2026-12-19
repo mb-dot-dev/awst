@@ -1,7 +1,7 @@
 [project]
 name = "awst"
 version = "0.1.0"
-description = "Add your description here"
+description = "AWS Console Terminal UI - browse and manage AWS resources from the terminal"
 readme = "README.md"
 authors = [
     { name = "Bence Molnár" }

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Self
 from awst.aws.models import (
     BucketSummary,
     DeviceAuthorization,
+    FunctionDetail,
     FunctionSummary,
     ObjectPage,
     ObjectSummary,
@@ -221,6 +222,31 @@ def make_function(name: str, runtime: str = "python3.14") -> FunctionSummary:
     return FunctionSummary(name=name, runtime=runtime, memory_mb=128, timeout_s=30, modified=_CREATED)
 
 
+def make_function_detail(
+    name: str = "orders-api",
+    environment: tuple[tuple[str, str], ...] = (("LOG_LEVEL", "info"), ("TABLE_NAME", "orders")),
+    package_type: str = "Zip",
+) -> FunctionDetail:
+    """A function detail for detail-screen tests; image functions get no runtime, handler, or layers."""
+    is_image = package_type == "Image"
+    return FunctionDetail(
+        name=name,
+        arn=f"arn:aws:lambda:eu-west-1:123456789012:function:{name}",
+        runtime="" if is_image else "python3.14",
+        handler="" if is_image else "app.handler",
+        package_type=package_type,
+        code_size=0 if is_image else 4_404_019,
+        memory_mb=512,
+        timeout_s=30,
+        architectures=("arm64",),
+        state="Active",
+        role=f"arn:aws:iam::123456789012:role/{name}",
+        layers=() if is_image else ("arn:aws:lambda:eu-west-1:123456789012:layer:powertools:72",),
+        modified=_CREATED,
+        environment=environment,
+    )
+
+
 class FakeLambdaGateway:
     """In-memory stand-in for the real Lambda gateway."""
 
@@ -229,12 +255,27 @@ class FakeLambdaGateway:
         functions: list[FunctionSummary] | None = None,
         error: AwsError | None = None,
         pages: dict[str | None, Page[FunctionSummary]] | None = None,
+        detail: FunctionDetail | None = None,
+        detail_error: AwsError | None = None,
+        detail_gate: threading.Event | None = None,
     ) -> None:
         self.functions = functions or []
         self.error = error
         self.pages = pages
         self.calls = 0
         self.next_tokens: list[str | None] = []
+        self.detail = detail
+        self.detail_error = detail_error
+        self.detail_gate = detail_gate
+        self.detail_calls: list[str] = []
+
+    def get_function(self: Self, name: str) -> FunctionDetail:
+        self.detail_calls.append(name)
+        if self.detail_gate is not None:
+            self.detail_gate.wait(timeout=5)  # lets tests freeze the worker mid-fetch
+        if self.detail_error is not None:
+            raise self.detail_error
+        return self.detail if self.detail is not None else make_function_detail(name)
 
     def list_functions(self: Self, next_token: str | None = None) -> Page[FunctionSummary]:
         self.calls += 1

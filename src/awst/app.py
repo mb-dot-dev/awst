@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     from awst.aws.models import SsoConfig
     from awst.screens.buckets import BucketGateway
-    from awst.screens.functions import FunctionLister
+    from awst.screens.functions import FunctionGateway
     from awst.screens.parameters import ParameterGateway
     from awst.screens.queues import QueueLister
     from awst.screens.sso_login import SsoAuthorizer
@@ -40,7 +40,7 @@ class AwstApp(App[None]):
         self: Self,
         cloudformation_gateway: StackGateway | None = None,
         s3_gateway: BucketGateway | None = None,
-        lambda_gateway: FunctionLister | None = None,
+        lambda_gateway: FunctionGateway | None = None,
         sqs_gateway: QueueLister | None = None,
         ssm_gateway: ParameterGateway | None = None,
         sso_gateway_factory: Callable[[SsoConfig], SsoAuthorizer] | None = None,
@@ -73,7 +73,7 @@ class AwstApp(App[None]):
         return self._s3_gateway
 
     @property
-    def lambda_gateway(self: Self) -> FunctionLister:
+    def lambda_gateway(self: Self) -> FunctionGateway:
         """The Lambda gateway, built on first use from the default credential chain."""
         if self._lambda_gateway is None:
             session = boto3.Session()

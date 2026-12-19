@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from awst.screens.formatting import human_size, mask_value, relative_age, status_style
+from awst.screens.formatting import human_size, layer_label, mask, mask_value, relative_age, status_style
 
 NOW = datetime(2026, 7, 4, 12, 0, tzinfo=UTC)
 
@@ -77,3 +77,24 @@ def test_mask_value_mask_width_does_not_depend_on_value_length() -> None:
     long = mask_value("x" * 200, "SecureString", revealed=False)
 
     assert short == long
+
+
+def test_mask_hides_any_value_when_not_revealed() -> None:
+    assert mask("orders", revealed=False) == "••••••••"
+    assert mask("", revealed=False) == "••••••••"
+
+
+def test_mask_shows_value_when_revealed() -> None:
+    assert mask("orders", revealed=True) == "orders"
+
+
+def test_mask_width_does_not_depend_on_value_length() -> None:
+    assert mask("x", revealed=False) == mask("x" * 200, revealed=False)
+
+
+def test_layer_label_is_name_and_version() -> None:
+    assert layer_label("arn:aws:lambda:eu-west-1:123456789012:layer:powertools:72") == "powertools:72"
+
+
+def test_layer_label_returns_unparseable_input_unchanged() -> None:
+    assert layer_label("weird") == "weird"

@@ -9,7 +9,7 @@ Browse and manage AWS resources from the terminal using your existing AWS profil
 - **SSO login** — when credentials have expired on an SSO profile, press `l` on a list screen to run the device login in-app.
 - **CloudFormation** — list stacks; open a stack to see its overview (parameters, outputs), resources and events; delete a stack (with confirmation).
 - **S3** — list buckets and empty them; browse objects by folder and permanently delete an object or a whole prefix (all versions).
-- **Lambda** — list functions.
+- **Lambda** — list functions; open one to see its configuration and environment variables (masked until revealed), and copy a variable's value.
 - **SQS** — list queues.
 - **SSM Parameter Store** — list parameters; view a parameter's details, reveal `SecureString` values on demand, and copy values to the clipboard.
 
@@ -27,7 +27,7 @@ Browse and manage AWS resources from the terminal using your existing AWS profil
 | S3 buckets | `e` | Empty bucket |
 | S3 objects | `d` | Delete object or prefix |
 | Stack details | `d` | Delete stack |
-| Parameter details | `s` | Reveal / hide value |
+| Function / parameter details | `s` | Reveal / hide values |
 | | `c` | Copy value |
 
 ## Requirements

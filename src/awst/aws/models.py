@@ -24,6 +24,10 @@ class StackNotFoundError(AwsError):
     """The named stack does not exist (for example, it finished deleting)."""
 
 
+class FunctionNotFoundError(AwsError):
+    """The named Lambda function does not exist."""
+
+
 class SlowDownError(Exception):
     """The SSO OIDC service asked us to poll less often; wait longer and retry."""
 
@@ -109,6 +113,27 @@ class FunctionSummary:
     memory_mb: int
     timeout_s: int
     modified: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionDetail:
+    """One Lambda function's configuration. Unlike FunctionSummary, this holds environment values (may be secret)."""
+
+    name: str
+    arn: str
+    runtime: str  # "" for container-image functions
+    handler: str  # "" for container-image functions
+    package_type: str  # "Zip" or "Image"
+    code_size: int  # bytes
+    memory_mb: int
+    timeout_s: int
+    architectures: tuple[str, ...]
+    state: str  # "" when the API omits it
+    role: str
+    layers: tuple[str, ...]  # layer version ARNs
+    modified: datetime
+    environment: tuple[tuple[str, str], ...]  # (key, value), sorted by key
+    environment_error: str | None = None  # why Lambda could not return the variables (e.g. a KMS denial)
 
 
 @dataclass(frozen=True, slots=True)

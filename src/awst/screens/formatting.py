@@ -24,14 +24,27 @@ def relative_age(moment: datetime, now: datetime) -> str:
     return f"{seconds // _DAY}d ago"
 
 
-def mask_value(value: str, param_type: str, *, revealed: bool) -> str:
-    """Hide a SecureString value behind a fixed-width mask unless it has been revealed.
+def mask(value: str, *, revealed: bool) -> str:
+    """Hide a value behind a fixed-width mask unless it has been revealed.
 
-    The mask's width is constant so it does not leak the secret's length.
+    The mask's width is constant so it does not leak the value's length.
     """
-    if param_type == "SecureString" and not revealed:
-        return _MASK
+    return value if revealed else _MASK
+
+
+def mask_value(value: str, param_type: str, *, revealed: bool) -> str:
+    """Hide a SecureString value behind a fixed-width mask unless it has been revealed; other types show as-is."""
+    if param_type == "SecureString":
+        return mask(value, revealed=revealed)
     return value
+
+
+def layer_label(arn: str) -> str:
+    """Short "name:version" label for a Lambda layer version ARN; anything unparseable is returned unchanged."""
+    parts = arn.split(":")
+    if len(parts) < 2:  # noqa: PLR2004 -- name and version are the last two parts
+        return arn
+    return ":".join(parts[-2:])
 
 
 def status_style(status: str) -> str:

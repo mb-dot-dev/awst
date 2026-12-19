@@ -15,8 +15,10 @@ def _gateway() -> SqsGateway:
 
 def _create_queue(name: str) -> None:
     client = boto3.client("sqs", region_name="eu-west-1")
-    attributes = {"FifoQueue": "true"} if name.endswith(".fifo") else {}
-    client.create_queue(QueueName=name, Attributes=attributes)
+    if name.endswith(".fifo"):
+        client.create_queue(QueueName=name, Attributes={"FifoQueue": "true"})
+    else:
+        client.create_queue(QueueName=name)
 
 
 @mock_aws

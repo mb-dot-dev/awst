@@ -10,7 +10,7 @@ Browse and manage AWS resources from the terminal using your existing AWS profil
 - **CloudFormation** — list stacks; open a stack to see its overview (parameters, outputs), resources and events; delete a stack (with confirmation).
 - **S3** — list buckets and empty them; browse objects by folder and permanently delete an object or a whole prefix (all versions).
 - **Lambda** — list functions; open one to see its configuration and environment variables (masked until revealed), and copy a variable's value.
-- **SQS** — list queues.
+- **SQS** — list queues; open one to watch its message counts (auto-refreshed every 5 seconds, with the change since the last refresh), see its settings and dead-letter queue, copy its URL, or purge it.
 - **SSM Parameter Store** — list parameters; view a parameter's details, reveal `SecureString` values on demand, and copy values to the clipboard.
 
 ## Keys

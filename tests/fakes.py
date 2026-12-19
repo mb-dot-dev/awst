@@ -13,6 +13,7 @@ from awst.aws.models import (
     Page,
     ParameterDetail,
     ParameterSummary,
+    QueueDetail,
     QueueSummary,
     SsoConfig,
     SsoToken,
@@ -289,23 +290,77 @@ class FakeLambdaGateway:
 
 def make_queue(name: str) -> QueueSummary:
     """A queue summary whose FIFO flag follows the .fifo naming rule."""
-    return QueueSummary(name=name, is_fifo=name.endswith(".fifo"))
+    return QueueSummary(
+        name=name, is_fifo=name.endswith(".fifo"), url=f"https://sqs.eu-west-1.amazonaws.com/123456789012/{name}"
+    )
+
+
+def make_queue_detail(name: str = "orders", **overrides: object) -> QueueDetail:
+    """A standard queue's detail with a backlog and a dead-letter queue, for detail-screen tests."""
+    defaults: dict[str, object] = {
+        "name": name,
+        "url": f"https://sqs.eu-west-1.amazonaws.com/123456789012/{name}",
+        "arn": f"arn:aws:sqs:eu-west-1:123456789012:{name}",
+        "is_fifo": name.endswith(".fifo"),
+        "available": 12408,
+        "in_flight": 230,
+        "delayed": 0,
+        "visibility_timeout_s": 30,
+        "retention_s": 345600,
+        "delay_s": 0,
+        "receive_wait_s": 20,
+        "max_message_size": 262144,
+        "encryption": "SSE-SQS",
+        "content_based_dedup": None,
+        "dead_letter_arn": "arn:aws:sqs:eu-west-1:123456789012:orders-dlq",
+        "max_receive_count": 5,
+    }
+    return QueueDetail(**(defaults | overrides))  # ty: ignore[invalid-argument-type]
 
 
 class FakeSqsGateway:
-    """In-memory stand-in for the real SQS gateway."""
+    """In-memory stand-in for the real SQS gateway.
+
+    get_queue returns the next of ``details`` on each successful call (repeating the last), or raises ``get_error``;
+    both are plain attributes so tests can change them between polls.
+    """
 
     def __init__(
         self: Self,
         queues: list[QueueSummary] | None = None,
         error: AwsError | None = None,
         pages: dict[str | None, Page[QueueSummary]] | None = None,
+        details: list[QueueDetail] | None = None,
+        get_error: AwsError | None = None,
+        purge_error: AwsError | None = None,
     ) -> None:
         self.queues = queues or []
         self.error = error
         self.pages = pages
         self.calls = 0
         self.next_tokens: list[str | None] = []
+        self.details = details or [make_queue_detail()]
+        self.get_error = get_error
+        self.purge_error = purge_error
+        self.get_calls: list[str] = []
+        self.purged: list[str] = []
+        self._served = 0
+        self.gate: threading.Event | None = None
+
+    def get_queue(self: Self, url: str) -> QueueDetail:
+        self.get_calls.append(url)
+        if self.gate is not None:
+            self.gate.wait(timeout=5)
+        if self.get_error is not None:
+            raise self.get_error
+        detail = self.details[min(self._served, len(self.details) - 1)]
+        self._served += 1
+        return detail
+
+    def purge_queue(self: Self, url: str) -> None:
+        self.purged.append(url)
+        if self.purge_error is not None:
+            raise self.purge_error
 
     def list_queues(self: Self, next_token: str | None = None) -> Page[QueueSummary]:
         self.calls += 1

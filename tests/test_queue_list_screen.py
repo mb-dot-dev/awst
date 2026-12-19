@@ -7,6 +7,7 @@ from textual.app import App
 from textual.widgets import DataTable, Static
 
 from awst.aws.models import AwsError, Page
+from awst.screens.queue_detail import QueueDetailScreen
 from awst.screens.queues import QueueListScreen
 from tests.fakes import FakeSqsGateway, make_queue
 
@@ -92,21 +93,6 @@ async def test_initial_load_failure_shows_error_panel() -> None:
 
 
 @pytest.mark.asyncio
-async def test_enter_on_row_does_nothing() -> None:
-    gateway = FakeSqsGateway(queues=[make_queue("orders")])
-    app = QueueScreenApp(gateway)
-
-    async with app.run_test() as pilot:
-        await _settle(app)
-        await pilot.pause()
-
-        await pilot.press("enter")
-        await pilot.pause()
-
-        assert isinstance(app.screen, QueueListScreen)  # no detail screen yet
-
-
-@pytest.mark.asyncio
 async def test_renders_rows_sorted_by_name_even_when_gateway_order_differs() -> None:
     gateway = FakeSqsGateway(queues=[make_queue("prod-orders"), make_queue("prod-mail")])
     app = QueueScreenApp(gateway)
@@ -163,3 +149,32 @@ async def test_filter_fetches_remaining_pages_to_find_matches_beyond_the_first_p
         assert gateway.next_tokens == [None, "t1"]
         assert table.row_count == 1
         assert table.get_row_at(0)[0] == "prod-mail"
+
+
+@pytest.mark.asyncio
+async def test_enter_opens_queue_detail() -> None:
+    gateway = FakeSqsGateway(queues=[make_queue("orders")])
+    app = QueueScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _settle(app)
+        await pilot.pause()
+        await pilot.press("enter")
+        await _settle(app)
+        await pilot.pause()
+
+        assert isinstance(app.screen, QueueDetailScreen)
+        assert gateway.get_calls == [make_queue("orders").url]
+
+
+@pytest.mark.asyncio
+async def test_list_makes_no_get_queue_calls() -> None:
+    gateway = FakeSqsGateway(queues=[make_queue("a"), make_queue("b"), make_queue("c")])
+    app = QueueScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _settle(app)
+        await pilot.pause()
+
+        assert app.screen.query_one(DataTable).row_count == 3
+        assert gateway.get_calls == []

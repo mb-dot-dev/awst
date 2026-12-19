@@ -28,6 +28,10 @@ class FunctionNotFoundError(AwsError):
     """The named Lambda function does not exist."""
 
 
+class QueueNotFoundError(AwsError):
+    """The SQS queue does not exist (for example, it was deleted)."""
+
+
 class SlowDownError(Exception):
     """The SSO OIDC service asked us to poll less often; wait longer and retry."""
 
@@ -142,6 +146,33 @@ class QueueSummary:
 
     name: str
     is_fifo: bool
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
+class QueueDetail:
+    """One SQS queue's message counts and settings, from a single get_queue_attributes call.
+
+    encryption is "SSE-KMS (<key id>)", "SSE-SQS", or "" when unencrypted. content_based_dedup is None for
+    standard queues. The dead-letter fields are None when the queue has no (parseable) redrive policy.
+    """
+
+    name: str
+    url: str
+    arn: str
+    is_fifo: bool
+    available: int
+    in_flight: int
+    delayed: int
+    visibility_timeout_s: int
+    retention_s: int
+    delay_s: int
+    receive_wait_s: int
+    max_message_size: int
+    encryption: str
+    content_based_dedup: bool | None
+    dead_letter_arn: str | None
+    max_receive_count: int | None
 
 
 @dataclass(frozen=True, slots=True)

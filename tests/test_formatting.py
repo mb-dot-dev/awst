@@ -4,7 +4,17 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from awst.screens.formatting import human_size, layer_label, mask, mask_value, relative_age, status_style
+from awst.screens.formatting import (
+    count_with_delta,
+    human_duration,
+    human_size,
+    layer_label,
+    mask,
+    mask_value,
+    relative_age,
+    seconds_ago,
+    status_style,
+)
 
 NOW = datetime(2026, 7, 4, 12, 0, tzinfo=UTC)
 
@@ -98,3 +108,49 @@ def test_layer_label_is_name_and_version() -> None:
 
 def test_layer_label_returns_unparseable_input_unchanged() -> None:
     assert layer_label("weird") == "weird"
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [
+        (0, "0s"),
+        (30, "30s"),
+        (90, "90s"),
+        (300, "5 min"),
+        (3600, "1 hour"),
+        (7200, "2 hours"),
+        (86400, "1 day"),
+        (345600, "4 days"),
+        (1209600, "14 days"),
+    ],
+)
+def test_human_duration(seconds: int, expected: str) -> None:
+    assert human_duration(seconds) == expected
+
+
+@pytest.mark.parametrize(
+    ("current", "previous", "expected"),
+    [
+        (12408, None, "12,408"),
+        (12408, 12408, "12,408"),
+        (12408, 12096, "12,408 (+312)"),
+        (12368, 12408, "12,368 (\u221240)"),
+        (0, 5, "0 (\u22125)"),
+    ],
+)
+def test_count_with_delta(current: int, previous: int | None, expected: str) -> None:
+    assert count_with_delta(current, previous) == expected
+
+
+@pytest.mark.parametrize(
+    ("age", "expected"),
+    [
+        (timedelta(seconds=0), "0s ago"),
+        (timedelta(seconds=7), "7s ago"),
+        (timedelta(seconds=59), "59s ago"),
+        (timedelta(seconds=90), "1m ago"),
+        (timedelta(hours=2), "2h ago"),
+    ],
+)
+def test_seconds_ago(age: timedelta, expected: str) -> None:
+    assert seconds_ago(NOW - age, NOW) == expected

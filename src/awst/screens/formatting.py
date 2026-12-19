@@ -24,6 +24,14 @@ def relative_age(moment: datetime, now: datetime) -> str:
     return f"{seconds // _DAY}d ago"
 
 
+def seconds_ago(moment: datetime, now: datetime) -> str:
+    """Like relative_age, but to the second under a minute, e.g. "7s ago"."""
+    seconds = int((now - moment).total_seconds())
+    if seconds < _MINUTE:
+        return f"{max(seconds, 0)}s ago"
+    return relative_age(moment, now)
+
+
 def mask(value: str, *, revealed: bool) -> str:
     """Hide a value behind a fixed-width mask unless it has been revealed.
 
@@ -68,3 +76,23 @@ def human_size(size: int) -> str:
         if round(value, 1) < _KIB or unit == "PB":
             return f"{value:.1f} {unit}"
     return f"{value / _KIB:.1f} PB"
+
+
+def human_duration(seconds: int) -> str:
+    """Render a duration setting in the largest whole unit, e.g. "4 days", "5 min", "90s"."""
+    for unit, name in ((_DAY, "day"), (_HOUR, "hour")):
+        if seconds >= unit and seconds % unit == 0:
+            count = seconds // unit
+            return f"{count} {name}" if count == 1 else f"{count} {name}s"
+    if seconds >= _MINUTE and seconds % _MINUTE == 0:
+        return f"{seconds // _MINUTE} min"
+    return f"{seconds}s"
+
+
+def count_with_delta(current: int, previous: int | None) -> str:
+    """Render a count with thousands separators and its change since the previous value, e.g. "12,408 (+312)"."""
+    if previous is None or previous == current:
+        return f"{current:,}"
+    change = current - previous
+    sign = "+" if change > 0 else "\u2212"
+    return f"{current:,} ({sign}{abs(change):,})"

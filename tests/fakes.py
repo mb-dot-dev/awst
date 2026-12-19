@@ -289,7 +289,9 @@ class FakeLambdaGateway:
 
 def make_queue(name: str) -> QueueSummary:
     """A queue summary whose FIFO flag follows the .fifo naming rule."""
-    return QueueSummary(name=name, is_fifo=name.endswith(".fifo"))
+    return QueueSummary(
+        name=name, is_fifo=name.endswith(".fifo"), url=f"https://sqs.eu-west-1.amazonaws.com/123456789012/{name}"
+    )
 
 
 class FakeSqsGateway:

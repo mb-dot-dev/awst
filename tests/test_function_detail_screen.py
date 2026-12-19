@@ -1,5 +1,6 @@
 """Tests for the Lambda function detail screen."""
 
+from dataclasses import replace
 import threading
 from typing import Self
 
@@ -280,3 +281,36 @@ async def test_function_deleted_after_load_notifies_and_pops(monkeypatch: pytest
 
         assert toasts == ["Function orders-api no longer exists."]
         assert not isinstance(app.screen, FunctionDetailScreen)
+
+
+@pytest.mark.asyncio
+async def test_environment_error_is_shown_instead_of_none() -> None:
+    detail = replace(make_function_detail(environment=()), environment_error="KMS access denied")
+    app = DetailScreenApp(FakeLambdaGateway(detail=detail))
+
+    async with app.run_test() as pilot:
+        await _settle(app)
+        await pilot.pause()
+        label = app.screen.query_one("#environment-none", Static)
+
+        assert label.display is True
+        assert str(label.content) == "unavailable: KMS access denied"
+
+
+@pytest.mark.asyncio
+async def test_r_keeps_the_cursor_on_the_same_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    copied = _record(monkeypatch, "copy_to_clipboard")
+    _record(monkeypatch, "notify")
+    app = DetailScreenApp(FakeLambdaGateway(detail=make_function_detail()))
+
+    async with app.run_test() as pilot:
+        await _settle(app)
+        await pilot.pause()
+        await pilot.press("down", "r")
+        await _settle(app)
+        await pilot.pause()
+
+        await pilot.press("c")
+        await pilot.pause()
+
+        assert copied == ["orders"]

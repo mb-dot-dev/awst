@@ -65,7 +65,10 @@ def _to_summary(function: FunctionConfigurationTypeDef) -> FunctionSummary:
 
 
 def _to_detail(function: FunctionConfigurationTypeDef | FunctionConfigurationResponseTypeDef) -> FunctionDetail:
-    variables = function.get("Environment", {}).get("Variables", {})
+    environment = function.get("Environment", {})
+    variables = environment.get("Variables", {})
+    error = environment.get("Error")
+    environment_error = None if error is None else (error.get("Message") or error.get("ErrorCode") or "unknown error")
     return FunctionDetail(
         name=function["FunctionName"],
         arn=function.get("FunctionArn", ""),
@@ -81,4 +84,5 @@ def _to_detail(function: FunctionConfigurationTypeDef | FunctionConfigurationRes
         layers=tuple(layer["Arn"] for layer in function.get("Layers", []) if "Arn" in layer),
         modified=datetime.fromisoformat(function["LastModified"]),
         environment=tuple(sorted(variables.items())),
+        environment_error=environment_error,
     )

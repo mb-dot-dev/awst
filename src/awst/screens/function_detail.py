@@ -118,13 +118,25 @@ class FunctionDetailScreen(Screen[None]):
     def _render_detail(self: Self, detail: FunctionDetail) -> None:
         self.query_one("#overview-info", Static).update(_overview_text(detail, datetime.now(tz=UTC)))
         table = self.query_one("#environment", DataTable)
+        previous = self._cursor_key(table)
         table.clear()
         for key, value in detail.environment:
             # Text(), not a bare str: values may contain square brackets Rich would parse as markup.
             table.add_row(Text(key), Text(mask(value, revealed=self._revealed)), key=key)
+        keys = [key for key, _ in detail.environment]
+        if previous in keys:
+            table.move_cursor(row=keys.index(previous))  # so c after r still copies the variable you were on
         empty = not detail.environment
         table.display = not empty
-        self.query_one("#environment-none", Static).display = empty
+        none_label = self.query_one("#environment-none", Static)
+        unavailable = detail.environment_error
+        none_label.update(Text("none" if unavailable is None else f"unavailable: {unavailable}"))
+        none_label.display = empty
+
+    def _cursor_key(self: Self, table: DataTable) -> str | None:
+        if self._detail is None or not 0 <= table.cursor_row < table.row_count:
+            return None
+        return str(table.get_row_at(table.cursor_row)[0])
 
     def _render_values(self: Self) -> None:
         if self._detail is None:

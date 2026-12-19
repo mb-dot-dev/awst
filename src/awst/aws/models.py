@@ -133,6 +133,7 @@ class FunctionDetail:
     layers: tuple[str, ...]  # layer version ARNs
     modified: datetime
     environment: tuple[tuple[str, str], ...]  # (key, value), sorted by key
+    environment_error: str | None = None  # why Lambda could not return the variables (e.g. a KMS denial)
 
 
 @dataclass(frozen=True, slots=True)

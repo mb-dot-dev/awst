@@ -243,3 +243,28 @@ def test_to_detail_keeps_layer_arns() -> None:
     )
 
     assert detail.layers == (layer,)
+
+
+def test_get_function_surfaces_environment_error() -> None:
+    client = boto3.client("lambda", region_name="eu-west-1")
+    with Stubber(client) as stubber:
+        stubber.add_response(
+            "get_function_configuration",
+            {
+                "FunctionName": "alpha",
+                "LastModified": "2026-01-01T12:00:00.000+0000",
+                "Environment": {"Error": {"ErrorCode": "KMSAccessDeniedException", "Message": "KMS access denied"}},
+            },
+            {"FunctionName": "alpha"},
+        )
+
+        detail = LambdaGateway(client).get_function("alpha")
+
+    assert detail.environment == ()
+    assert detail.environment_error == "KMS access denied"
+
+
+def test_to_detail_has_no_environment_error_by_default() -> None:
+    detail = _to_detail({"FunctionName": "alpha", "LastModified": "2026-01-01T12:00:00.000+0000"})
+
+    assert detail.environment_error is None

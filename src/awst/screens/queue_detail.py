@@ -1,0 +1,178 @@
+"""SQS queue detail screen."""
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, ClassVar, Protocol, Self
+
+from rich.text import Text
+from textual import work
+from textual.containers import VerticalScroll
+from textual.screen import Screen
+from textual.widgets import Footer, Static
+from textual.worker import Worker, WorkerState
+
+from awst.aws.models import AwsError, QueueNotFoundError
+from awst.screens.formatting import count_with_delta, human_duration, human_size, relative_age
+
+if TYPE_CHECKING:
+    from textual.app import ComposeResult
+    from textual.binding import BindingType
+
+    from awst.aws.models import QueueDetail
+
+_NONE = "—"
+_LABEL_WIDTH = 16
+
+
+class QueueInspector(Protocol):
+    """The slice of the SQS gateway the detail screen needs."""
+
+    def get_queue(self: Self, url: str) -> QueueDetail: ...
+
+    def purge_queue(self: Self, url: str) -> None: ...
+
+
+class QueueDetailScreen(Screen[None]):
+    """One page for an SQS queue: message counts (with the change since the last poll), then its settings."""
+
+    TITLE = "SQS queue"
+
+    BINDINGS: ClassVar[list[BindingType]] = [
+        ("escape", "back", "Back"),
+        ("r", "refresh", "Refresh"),
+        ("c", "copy", "Copy URL"),
+    ]
+
+    DEFAULT_CSS = """
+    #counts { height: auto; padding: 1 2 0 2; }
+    #status { height: 1; padding: 0 2; color: $text-muted; }
+    #status.failed { color: $text-error; }
+    .heading { height: 1; padding: 0 2; margin-top: 1; text-style: bold; }
+    #settings { height: auto; padding: 0 2; }
+    #error { display: none; padding: 1 2; color: $text-error; }
+    """
+
+    def __init__(self: Self, gateway: QueueInspector, name: str, url: str, refresh_interval: float = 5.0) -> None:
+        super().__init__()
+        self._gateway = gateway
+        self._queue_name = name
+        self._url = url
+        self._refresh_interval = refresh_interval
+        self._detail: QueueDetail | None = None
+        self._previous: QueueDetail | None = None
+        self._updated_at: datetime | None = None
+        self._loaded = False
+
+    def compose(self: Self) -> ComposeResult:
+        with VerticalScroll(id="body"):
+            yield Static(id="counts")
+            yield Static(id="status")
+            yield Static("Settings", classes="heading")
+            yield Static(id="settings")
+        yield Static(id="error")
+        yield Footer()
+
+    def on_mount(self: Self) -> None:
+        self.sub_title = self._queue_name
+        self.query_one("#body", VerticalScroll).loading = True
+        self._fetch_detail()
+
+    @work(thread=True, exclusive=True, exit_on_error=False)
+    def _fetch_detail(self: Self) -> QueueDetail:
+        return self._gateway.get_queue(self._url)
+
+    def on_worker_state_changed(self: Self, event: Worker.StateChanged) -> None:
+        if event.worker.name != "_fetch_detail":
+            return
+        if event.state == WorkerState.SUCCESS:
+            self._loaded = True
+            self.query_one("#body", VerticalScroll).loading = False
+            detail = event.worker.result
+            if detail is not None:
+                self._previous = self._detail
+                self._detail = detail
+                self._updated_at = datetime.now(tz=UTC)
+                self._render_detail()
+        elif event.state == WorkerState.ERROR:
+            error = event.worker.error
+            if isinstance(error, QueueNotFoundError) and self._loaded:
+                self.notify(f"Queue {self._queue_name} no longer exists.", title="Queue deleted")
+                if self.app.screen is self:
+                    self.app.pop_screen()
+            elif isinstance(error, AwsError):
+                self._show_error(error)
+            elif error is not None:
+                raise error
+
+    def _show_error(self: Self, error: AwsError) -> None:
+        body = self.query_one("#body", VerticalScroll)
+        body.loading = False
+        if self._loaded:
+            message = error.message if error.hint is None else f"{error.message} ({error.hint})"
+            self.notify(message, title="Refresh failed", severity="error")
+            return
+        body.display = False
+        panel = self.query_one("#error", Static)
+        panel.update(Text(error.message if error.hint is None else f"{error.message}\n{error.hint}"))
+        panel.display = True
+
+    def _render_detail(self: Self) -> None:
+        if self._detail is None:
+            return
+        self.query_one("#counts", Static).update(_counts_text(self._detail, self._previous))
+        self.query_one("#settings", Static).update(_settings_text(self._detail))
+        self._render_status()
+
+    def _render_status(self: Self) -> None:
+        status = self.query_one("#status", Static)
+        if self._updated_at is None:
+            status.update("")
+            return
+        status.update(f"Updated {relative_age(self._updated_at, datetime.now(tz=UTC))}")
+
+    def action_back(self: Self) -> None:
+        self.app.pop_screen()
+
+    def action_refresh(self: Self) -> None:
+        self.query_one("#error", Static).display = False
+        body = self.query_one("#body", VerticalScroll)
+        body.display = True
+        if not self._loaded:
+            body.loading = True
+        self._fetch_detail()
+
+    def action_copy(self: Self) -> None:
+        if self._detail is None:
+            return
+        self.app.copy_to_clipboard(self._detail.url)
+        self.notify("Queue URL copied to clipboard.", title=self._queue_name)
+
+
+def _counts_text(detail: QueueDetail, previous: QueueDetail | None) -> Text:
+    rows = (
+        ("Available", detail.available, None if previous is None else previous.available),
+        ("In flight", detail.in_flight, None if previous is None else previous.in_flight),
+        ("Delayed", detail.delayed, None if previous is None else previous.delayed),
+    )
+    return Text("\n".join(f"{label:<{_LABEL_WIDTH}}{count_with_delta(now, before)}" for label, now, before in rows))
+
+
+def _settings_text(detail: QueueDetail) -> Text:
+    # Text(), not a bare str: Static.update() parses a bare str as Rich console markup.
+    dedup = {None: _NONE, True: "on", False: "off"}[detail.content_based_dedup]
+    dead_letter = _NONE
+    if detail.dead_letter_arn is not None:
+        dead_letter = f"{detail.dead_letter_arn.rsplit(':', 1)[-1]} (after {detail.max_receive_count} receives)"
+    rows = (
+        ("Type", "FIFO" if detail.is_fifo else "Standard"),
+        ("Visibility", human_duration(detail.visibility_timeout_s)),
+        ("Retention", human_duration(detail.retention_s)),
+        ("Delivery delay", human_duration(detail.delay_s)),
+        ("Receive wait", human_duration(detail.receive_wait_s)),
+        ("Max size", human_size(detail.max_message_size)),
+        ("Encryption", detail.encryption),
+        ("Dedup", dedup),
+        ("Dead-letter", dead_letter),
+        ("ARN", detail.arn),
+        ("URL", detail.url),
+    )
+    return Text("\n".join(f"{label:<{_LABEL_WIDTH}}{value or _NONE}" for label, value in rows))

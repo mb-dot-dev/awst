@@ -1,10 +1,13 @@
 """Tests for the SQS queue detail screen."""
 
+import contextlib
+import threading
 from typing import TYPE_CHECKING, Self
 
 import pytest
 from textual.app import App
 from textual.widgets import Static
+from textual.worker import WorkerFailed
 
 from awst.aws.models import AwsError, QueueNotFoundError
 from awst.screens.queue_detail import QueueDetailScreen
@@ -227,3 +230,144 @@ async def test_queue_deleted_after_load_notifies_and_pops(monkeypatch: pytest.Mo
 
         assert toasts == ["Queue orders no longer exists."]
         assert not isinstance(app.screen, QueueDetailScreen)
+
+
+async def _poll(app: App[None], pilot: Pilot[None]) -> None:
+    screen = app.screen
+    assert isinstance(screen, QueueDetailScreen)
+    screen.poll()
+    # Waiting on a worker that is still running re-raises its error; the screen handles that error itself.
+    with contextlib.suppress(WorkerFailed):
+        await _settle(app)
+    await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_poll_fetches_again_and_shows_delta() -> None:
+    gateway = FakeSqsGateway(details=[make_queue_detail(available=100), make_queue_detail(available=412)])
+    app = DetailScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await _poll(app, pilot)
+
+        assert "412 (+312)" in _text(app, "counts")
+        assert len(gateway.get_calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_unchanged_count_shows_no_delta() -> None:
+    gateway = FakeSqsGateway(details=[make_queue_detail(), make_queue_detail()])
+    app = DetailScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await _poll(app, pilot)
+        counts = _text(app, "counts")
+
+        assert "(+" not in counts
+        assert "(\u2212" not in counts
+        assert len(gateway.get_calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_background_failure_keeps_values_and_does_not_notify(monkeypatch: pytest.MonkeyPatch) -> None:
+    toasts = _record(monkeypatch, "notify")
+    gateway = FakeSqsGateway()
+    app = DetailScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        gateway.get_error = AwsError("throttled")
+        await _poll(app, pilot)
+        status = app.screen.query_one("#status", Static)
+
+        assert "12,408" in _text(app, "counts")
+        assert "refresh failed: throttled, retrying" in _text(app, "status")
+        assert status.has_class("failed")
+        assert toasts == []
+
+
+@pytest.mark.asyncio
+async def test_recovery_clears_failure_and_deltas_against_last_success() -> None:
+    gateway = FakeSqsGateway(details=[make_queue_detail(available=100), make_queue_detail(available=150)])
+    app = DetailScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        gateway.get_error = AwsError("throttled")
+        await _poll(app, pilot)
+        gateway.get_error = None
+        await _poll(app, pilot)
+
+        assert "refresh failed" not in _text(app, "status")
+        assert not app.screen.query_one("#status", Static).has_class("failed")
+        assert "150 (+50)" in _text(app, "counts")
+
+
+@pytest.mark.asyncio
+async def test_timer_fires_on_interval() -> None:
+    gateway = FakeSqsGateway()
+    app = DetailScreenApp(gateway, refresh_interval=0.05)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await pilot.pause(0.3)
+        await _settle(app)
+
+        assert len(gateway.get_calls) >= 3
+
+
+@pytest.mark.asyncio
+async def test_leaving_screen_stops_polling() -> None:
+    gateway = FakeSqsGateway()
+    app = DetailScreenApp(gateway, refresh_interval=0.05)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await pilot.press("escape")
+        await _settle(app)
+        calls = len(gateway.get_calls)
+        await pilot.pause(0.3)
+        await _settle(app)
+
+        assert not isinstance(app.screen, QueueDetailScreen)
+        assert len(gateway.get_calls) == calls
+
+
+@pytest.mark.asyncio
+async def test_r_after_load_restarts_countdown() -> None:
+    gateway = FakeSqsGateway()
+    app = DetailScreenApp(gateway, refresh_interval=0.2)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await pilot.pause(0.15)
+        await pilot.press("r")
+        await _settle(app)
+        calls = len(gateway.get_calls)
+        await pilot.pause(0.1)  # 0.25s since mount, but only 0.1s since r: the reset timer has not fired
+        await _settle(app)
+
+        assert len(gateway.get_calls) == calls
+
+
+@pytest.mark.asyncio
+async def test_poll_while_fetch_in_flight_does_not_start_another() -> None:
+    gateway = FakeSqsGateway(details=[make_queue_detail(available=100), make_queue_detail(available=412)])
+    app = DetailScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        screen = app.screen
+        assert isinstance(screen, QueueDetailScreen)
+        gateway.gate = threading.Event()
+        screen.poll()
+        await pilot.pause(0.05)
+        screen.poll()  # the slow fetch is still running: this tick must neither cancel it nor queue another
+        await pilot.pause(0.05)
+        gateway.gate.set()
+        await _loaded(app, pilot)
+
+        assert len(gateway.get_calls) == 2
+        assert "412 (+312)" in _text(app, "counts")

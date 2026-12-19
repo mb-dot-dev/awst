@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, ClassVar, Protocol, Self
 
 from rich.text import Text
-from textual import work
+from textual import events, work  # events: Textual resolves handler annotations at runtime
 from textual.containers import VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Footer, Static
@@ -16,6 +16,7 @@ from awst.screens.formatting import count_with_delta, human_duration, human_size
 if TYPE_CHECKING:
     from textual.app import ComposeResult
     from textual.binding import BindingType
+    from textual.timer import Timer
 
     from awst.aws.models import QueueDetail
 
@@ -61,6 +62,9 @@ class QueueDetailScreen(Screen[None]):
         self._previous: QueueDetail | None = None
         self._updated_at: datetime | None = None
         self._loaded = False
+        self._fetching = False
+        self._manual = True
+        self._timer: Timer | None = None
 
     def compose(self: Self) -> ComposeResult:
         with VerticalScroll(id="body"):
@@ -74,6 +78,33 @@ class QueueDetailScreen(Screen[None]):
     def on_mount(self: Self) -> None:
         self.sub_title = self._queue_name
         self.query_one("#body", VerticalScroll).loading = True
+        # Paused until the first successful load; see _on_loaded.
+        self._timer = self.set_interval(self._refresh_interval, self.poll, pause=True)
+        self._start_fetch(manual=True)
+
+    def on_screen_suspend(self: Self, _event: events.ScreenSuspend) -> None:
+        if self._timer is not None:
+            self._timer.pause()
+
+    def on_screen_resume(self: Self, _event: events.ScreenResume) -> None:
+        # The first resume arrives during the initial push, before anything has loaded: on_mount already fetches.
+        if self._loaded and self._timer is not None:
+            self._timer.reset()
+            self._timer.resume()
+            self._start_fetch(manual=False)
+
+    def poll(self: Self) -> None:
+        """Timer callback: fetch in the background unless a fetch is still running.
+
+        Skipping (rather than letting the exclusive worker cancel the running fetch) matters when a call takes
+        longer than the interval: cancelling every tick would mean the counts never update.
+        """
+        if not self._fetching:
+            self._start_fetch(manual=False)
+
+    def _start_fetch(self: Self, *, manual: bool) -> None:
+        self._manual = manual
+        self._fetching = True
         self._fetch_detail()
 
     @work(thread=True, exclusive=True, exit_on_error=False)
@@ -83,15 +114,10 @@ class QueueDetailScreen(Screen[None]):
     def on_worker_state_changed(self: Self, event: Worker.StateChanged) -> None:
         if event.worker.name != "_fetch_detail":
             return
-        if event.state == WorkerState.SUCCESS:
-            self._loaded = True
-            self.query_one("#body", VerticalScroll).loading = False
-            detail = event.worker.result
-            if detail is not None:
-                self._previous = self._detail
-                self._detail = detail
-                self._updated_at = datetime.now(tz=UTC)
-                self._render_detail()
+        if event.state in {WorkerState.SUCCESS, WorkerState.ERROR, WorkerState.CANCELLED}:
+            self._fetching = False
+        if event.state == WorkerState.SUCCESS and event.worker.result is not None:
+            self._on_loaded(event.worker.result)
         elif event.state == WorkerState.ERROR:
             error = event.worker.error
             if isinstance(error, QueueNotFoundError) and self._loaded:
@@ -103,9 +129,25 @@ class QueueDetailScreen(Screen[None]):
             elif error is not None:
                 raise error
 
+    def _on_loaded(self: Self, detail: QueueDetail) -> None:
+        if not self._loaded and self._timer is not None:
+            self._timer.reset()
+            self._timer.resume()
+        self._loaded = True
+        self.query_one("#body", VerticalScroll).loading = False
+        self._previous = self._detail
+        self._detail = detail
+        self._updated_at = datetime.now(tz=UTC)
+        self._render_detail()
+
     def _show_error(self: Self, error: AwsError) -> None:
         body = self.query_one("#body", VerticalScroll)
         body.loading = False
+        if self._loaded and not self._manual:
+            status = self.query_one("#status", Static)
+            status.update(Text(f"refresh failed: {error.message}, retrying"))
+            status.add_class("failed")
+            return
         if self._loaded:
             message = error.message if error.hint is None else f"{error.message} ({error.hint})"
             self.notify(message, title="Refresh failed", severity="error")
@@ -124,6 +166,7 @@ class QueueDetailScreen(Screen[None]):
 
     def _render_status(self: Self) -> None:
         status = self.query_one("#status", Static)
+        status.remove_class("failed")
         if self._updated_at is None:
             status.update("")
             return
@@ -138,7 +181,9 @@ class QueueDetailScreen(Screen[None]):
         body.display = True
         if not self._loaded:
             body.loading = True
-        self._fetch_detail()
+        if self._timer is not None and self._loaded:
+            self._timer.reset()
+        self._start_fetch(manual=True)
 
     def action_copy(self: Self) -> None:
         if self._detail is None:

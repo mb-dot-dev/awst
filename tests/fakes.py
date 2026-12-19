@@ -345,9 +345,12 @@ class FakeSqsGateway:
         self.get_calls: list[str] = []
         self.purged: list[str] = []
         self._served = 0
+        self.gate: threading.Event | None = None
 
     def get_queue(self: Self, url: str) -> QueueDetail:
         self.get_calls.append(url)
+        if self.gate is not None:
+            self.gate.wait(timeout=5)
         if self.get_error is not None:
             raise self.get_error
         detail = self.details[min(self._served, len(self.details) - 1)]

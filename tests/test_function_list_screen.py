@@ -7,6 +7,7 @@ from textual.app import App
 from textual.widgets import DataTable, Static
 
 from awst.aws.models import AwsError, Page
+from awst.screens.function_detail import FunctionDetailScreen
 from awst.screens.functions import FunctionListScreen
 from tests.fakes import FakeLambdaGateway, make_function
 
@@ -222,15 +223,47 @@ async def test_filter_fetches_remaining_pages_to_find_matches_beyond_the_first_p
 
 
 @pytest.mark.asyncio
-async def test_enter_on_row_does_nothing() -> None:
-    gateway = FakeLambdaGateway(functions=[make_function("resize-images")])
+async def test_enter_opens_detail_for_highlighted_function() -> None:
+    gateway = FakeLambdaGateway(functions=[make_function("alpha"), make_function("beta")])
     app = FunctionScreenApp(gateway)
 
     async with app.run_test() as pilot:
         await _settle(app)
         await pilot.pause()
 
-        await pilot.press("enter")
+        await pilot.press("down", "enter")
+        await _settle(app)
         await pilot.pause()
 
-        assert isinstance(app.screen, FunctionListScreen)  # no detail screen yet
+        assert isinstance(app.screen, FunctionDetailScreen)
+        assert app.screen.sub_title == "beta"
+        assert gateway.detail_calls == ["beta"]
+
+
+@pytest.mark.asyncio
+async def test_escape_from_detail_returns_to_list() -> None:
+    app = FunctionScreenApp(FakeLambdaGateway(functions=[make_function("alpha")]))
+
+    async with app.run_test() as pilot:
+        await _settle(app)
+        await pilot.pause()
+        await pilot.press("enter")
+        await _settle(app)
+        await pilot.pause()
+
+        await pilot.press("escape")
+        await pilot.pause()
+
+        assert isinstance(app.screen, FunctionListScreen)
+
+
+@pytest.mark.asyncio
+async def test_list_makes_no_get_function_calls() -> None:
+    gateway = FakeLambdaGateway(functions=[make_function("alpha"), make_function("beta")])
+    app = FunctionScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _settle(app)
+        await pilot.pause()
+
+        assert gateway.detail_calls == []

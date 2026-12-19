@@ -141,14 +141,18 @@ def test_mask_hides_any_value_when_not_revealed() -> None:
     assert mask("orders", revealed=False) == "••••••••"
     assert mask("", revealed=False) == "••••••••"
 
+
 def test_mask_shows_value_when_revealed() -> None:
     assert mask("orders", revealed=True) == "orders"
+
 
 def test_mask_width_does_not_depend_on_value_length() -> None:
     assert mask("x", revealed=False) == mask("x" * 200, revealed=False)
 
+
 def test_layer_label_is_name_and_version() -> None:
     assert layer_label("arn:aws:lambda:eu-west-1:123456789012:layer:powertools:72") == "powertools:72"
+
 
 def test_layer_label_returns_unparseable_input_unchanged() -> None:
     assert layer_label("weird") == "weird"
@@ -206,27 +210,27 @@ Behaviour:
 
 ```python
 test_overview_shows_runtime_handler_memory_timeout_and_arn
-    # "python3.14", "app.handler", "512 MB", "30s", ":function:orders-api", "Zip (4.2 MB)", "powertools:72", "arm64"
+# "python3.14", "app.handler", "512 MB", "30s", ":function:orders-api", "Zip (4.2 MB)", "powertools:72", "arm64"
 test_image_function_overview_shows_dashes_for_runtime_and_handler
-    # make_function_detail(package_type="Image"): "Runtime       —" style line present; "Image" in overview
+# make_function_detail(package_type="Image"): "Runtime       —" style line present; "Image" in overview
 test_environment_values_start_masked
-    # every Value cell == "••••••••"; keys "LOG_LEVEL", "TABLE_NAME" in that order
+# every Value cell == "••••••••"; keys "LOG_LEVEL", "TABLE_NAME" in that order
 test_s_reveals_then_hides_all_values
 test_values_with_brackets_render_literally
-    # environment=(("FMT", "[bold]x[/bold]"),); after "s": cell plain text == "[bold]x[/bold]"
+# environment=(("FMT", "[bold]x[/bold]"),); after "s": cell plain text == "[bold]x[/bold]"
 test_no_environment_shows_none_and_hides_table
 test_c_copies_highlighted_value_while_masked
-    # monkeypatch App.copy_to_clipboard; press "down" then "c" → copied == ["orders"]; toast "Value of TABLE_NAME copied to clipboard."
+# monkeypatch App.copy_to_clipboard; press "down" then "c" → copied == ["orders"]; toast "Value of TABLE_NAME copied to clipboard."
 test_c_and_s_before_load_do_nothing
-    # detail_gate unset until after presses → copied == [], no exception
+# detail_gate unset until after presses → copied == [], no exception
 test_c_with_no_environment_does_nothing
 test_r_remasks_before_refetch_completes
-    # reveal, set gate, press "r" → cells masked while gate blocks; detail_calls == ["orders-api", "orders-api"]
+# reveal, set gate, press "r" → cells masked while gate blocks; detail_calls == ["orders-api", "orders-api"]
 test_error_before_load_shows_error_panel
-    # detail_error=AwsError("Access denied.", hint="Check permissions") → #error visible with both lines, #body hidden
+# detail_error=AwsError("Access denied.", hint="Check permissions") → #error visible with both lines, #body hidden
 test_refresh_error_after_load_notifies
 test_function_deleted_after_load_notifies_and_pops
-    # load OK, then set detail_error=FunctionNotFoundError(...), press "r" → toast "Function orders-api no longer exists."; screen popped
+# load OK, then set detail_error=FunctionNotFoundError(...), press "r" → toast "Function orders-api no longer exists."; screen popped
 ```
 
 - [ ] **Step 2: Run** `uv run --frozen pytest tests/test_function_detail_screen.py -v` → FAIL (module missing).
@@ -252,11 +256,11 @@ test_function_deleted_after_load_notifies_and_pops
 
 ```python
 test_enter_opens_detail_for_highlighted_function
-    # functions [alpha, beta]; press "down", "enter"; settle → isinstance(app.screen, FunctionDetailScreen);
-    # app.screen.sub_title == "beta"; gateway.detail_calls == ["beta"]
+# functions [alpha, beta]; press "down", "enter"; settle → isinstance(app.screen, FunctionDetailScreen);
+# app.screen.sub_title == "beta"; gateway.detail_calls == ["beta"]
 test_escape_from_detail_returns_to_list
 test_list_makes_no_get_function_calls
-    # after list load: gateway.detail_calls == []
+# after list load: gateway.detail_calls == []
 ```
 
 - [ ] **Step 2: Run** `uv run --frozen pytest tests/test_function_list_screen.py -v` → FAIL.

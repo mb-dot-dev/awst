@@ -11,6 +11,7 @@ from textual.widgets import Footer, Static
 from textual.worker import Worker, WorkerState
 
 from awst.aws.models import AwsError, QueueNotFoundError
+from awst.screens.confirm import ConfirmScreen
 from awst.screens.formatting import count_with_delta, human_duration, human_size, relative_age
 
 if TYPE_CHECKING:
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     from awst.aws.models import QueueDetail
 
 _NONE = "—"
+_PURGE_REQUESTED = "Purge requested — counts may take up to a minute to drop."
 _LABEL_WIDTH = 16
 
 
@@ -41,6 +43,7 @@ class QueueDetailScreen(Screen[None]):
         ("escape", "back", "Back"),
         ("r", "refresh", "Refresh"),
         ("c", "copy", "Copy URL"),
+        ("p", "purge", "Purge"),
     ]
 
     DEFAULT_CSS = """
@@ -111,7 +114,14 @@ class QueueDetailScreen(Screen[None]):
     def _fetch_detail(self: Self) -> QueueDetail:
         return self._gateway.get_queue(self._url)
 
+    @work(thread=True, exclusive=True, group="purge", exit_on_error=False)
+    def _purge(self: Self) -> None:
+        self._gateway.purge_queue(self._url)
+
     def on_worker_state_changed(self: Self, event: Worker.StateChanged) -> None:
+        if event.worker.name == "_purge":
+            self._on_purge_state(event.worker)
+            return
         if event.worker.name != "_fetch_detail":
             return
         if event.state in {WorkerState.SUCCESS, WorkerState.ERROR, WorkerState.CANCELLED}:
@@ -126,6 +136,16 @@ class QueueDetailScreen(Screen[None]):
                     self.app.pop_screen()
             elif isinstance(error, AwsError):
                 self._show_error(error)
+            elif error is not None:
+                raise error
+
+    def _on_purge_state(self: Self, worker: Worker[None]) -> None:
+        if worker.state == WorkerState.SUCCESS:
+            self.notify(_PURGE_REQUESTED, title=self._queue_name)
+        elif worker.state == WorkerState.ERROR:
+            error = worker.error
+            if isinstance(error, AwsError):
+                self.notify(error.message, title="Purge failed", severity="error")
             elif error is not None:
                 raise error
 
@@ -184,6 +204,16 @@ class QueueDetailScreen(Screen[None]):
         if self._timer is not None and self._loaded:
             self._timer.reset()
         self._start_fetch(manual=True)
+
+    def action_purge(self: Self) -> None:
+        if self._detail is None:
+            return
+        question = f"Purge all messages from {self._queue_name}? This cannot be undone."
+        self.app.push_screen(ConfirmScreen(question), self._on_purge_confirmed)
+
+    def _on_purge_confirmed(self: Self, confirmed: bool | None) -> None:  # noqa: FBT001
+        if confirmed:
+            self._purge()
 
     def action_copy(self: Self) -> None:
         if self._detail is None:

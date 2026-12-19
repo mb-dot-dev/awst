@@ -10,6 +10,7 @@ from textual.widgets import Static
 from textual.worker import WorkerFailed
 
 from awst.aws.models import AwsError, QueueNotFoundError
+from awst.screens.confirm import ConfirmScreen
 from awst.screens.queue_detail import QueueDetailScreen
 from tests.fakes import FakeSqsGateway, make_queue_detail
 
@@ -371,3 +372,129 @@ async def test_poll_while_fetch_in_flight_does_not_start_another() -> None:
 
         assert len(gateway.get_calls) == 2
         assert "412 (+312)" in _text(app, "counts")
+
+
+_PURGED = "Purge requested — counts may take up to a minute to drop."
+_PURGE_IN_PROGRESS = "A purge already ran on this queue in the last 60 seconds."
+
+
+@pytest.mark.asyncio
+async def test_p_then_y_purges_and_notifies(monkeypatch: pytest.MonkeyPatch) -> None:
+    toasts = _record(monkeypatch, "notify")
+    gateway = FakeSqsGateway()
+    app = DetailScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await pilot.press("p")
+        await pilot.pause()
+        await pilot.press("y")
+        await _loaded(app, pilot)
+
+        assert gateway.purged == [URL]
+        assert toasts == [_PURGED]
+        assert isinstance(app.screen, QueueDetailScreen)
+
+
+@pytest.mark.asyncio
+async def test_p_then_n_does_not_purge() -> None:
+    gateway = FakeSqsGateway()
+    app = DetailScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await pilot.press("p")
+        await pilot.pause()
+        await pilot.press("n")
+        await _loaded(app, pilot)
+
+        assert gateway.purged == []
+        assert isinstance(app.screen, QueueDetailScreen)
+
+
+@pytest.mark.asyncio
+async def test_confirm_question_names_queue() -> None:
+    app = DetailScreenApp(FakeSqsGateway())
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await pilot.press("p")
+        await pilot.pause()
+
+        assert isinstance(app.screen, ConfirmScreen)
+        assert str(app.screen.query_one("#question", Static).content) == (
+            "Purge all messages from orders? This cannot be undone."
+        )
+
+
+@pytest.mark.asyncio
+async def test_purge_error_notifies(monkeypatch: pytest.MonkeyPatch) -> None:
+    severities: list[str] = []
+    toasts: list[str] = []
+
+    def record(self: App[None], text: str, **kwargs: object) -> None:
+        toasts.append(text)
+        severities.append(str(kwargs.get("severity", "information")))
+
+    monkeypatch.setattr(App, "notify", record)
+    gateway = FakeSqsGateway(purge_error=AwsError(_PURGE_IN_PROGRESS))
+    app = DetailScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await pilot.press("p")
+        await pilot.pause()
+        await pilot.press("y")
+        with contextlib.suppress(WorkerFailed):
+            await _settle(app)
+        await pilot.pause()
+
+        assert toasts == [_PURGE_IN_PROGRESS]
+        assert severities == ["error"]
+
+
+@pytest.mark.asyncio
+async def test_p_before_load_does_nothing() -> None:
+    app = DetailScreenApp(FakeSqsGateway(get_error=AwsError("Access denied.")))
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await pilot.press("p")
+        await pilot.pause()
+
+        assert isinstance(app.screen, QueueDetailScreen)
+
+
+@pytest.mark.asyncio
+async def test_no_polling_while_confirm_open() -> None:
+    gateway = FakeSqsGateway()
+    app = DetailScreenApp(gateway, refresh_interval=0.05)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await pilot.press("p")
+        await pilot.pause()
+        await _settle(app)
+        calls = len(gateway.get_calls)
+        await pilot.pause(0.3)
+        await _settle(app)
+
+        assert isinstance(app.screen, ConfirmScreen)
+        assert len(gateway.get_calls) == calls
+
+
+@pytest.mark.asyncio
+async def test_returning_from_confirm_fetches_once() -> None:
+    gateway = FakeSqsGateway(details=[make_queue_detail(available=100), make_queue_detail(available=40)])
+    app = DetailScreenApp(gateway)
+
+    async with app.run_test() as pilot:
+        await _loaded(app, pilot)
+        await pilot.press("p")
+        await pilot.pause()
+        await pilot.press("n")
+        await pilot.pause()
+        await _loaded(app, pilot)
+
+        assert len(gateway.get_calls) == 2
+        assert "40 (\u221260)" in _text(app, "counts")
